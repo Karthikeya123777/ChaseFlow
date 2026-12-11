@@ -1,0 +1,17 @@
+{
+  "name": "chaseflow",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-AI invoice chasing & payment promise app powered by Claude via MCP",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "express": "^5.1.0",
+    "pg": "^8.16.0",
+    "zod": "^3.25.0"
+  }
+}

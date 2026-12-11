@@ -6,12 +6,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 
 const connStr = process.env.DATABASE_URL;
-if (!connStr) {
-  console.error("Missing DATABASE_URL environment variable.");
-  process.exit(1);
-}
-
-const isLocalDb = connStr.includes("localhost") || connStr.includes("127.0.0.1");
+const isLocalDb = connStr ? connStr.includes("localhost") || connStr.includes("127.0.0.1") : false;
 const ssl =
   process.env.DATABASE_SSL === "false"
     ? false
@@ -19,10 +14,22 @@ const ssl =
       ? { rejectUnauthorized: false }
       : false;
 
-const db = new pg.Pool({ connectionString: connStr, ssl });
-await db.query("create table if not exists workspaces(ws text primary key)");
-await db.query("create table if not exists invoices(id text primary key, ws text not null, data jsonb not null)");
-await db.query("insert into workspaces(ws) select distinct ws from invoices on conflict do nothing");
+const db = connStr ? new pg.Pool({ connectionString: connStr, ssl }) : null;
+let schemaReady = null;
+function initDb() {
+  if (!db) throw new Error("Missing DATABASE_URL environment variable.");
+  if (!schemaReady) {
+    schemaReady = (async () => {
+      await db.query("create table if not exists workspaces(ws text primary key)");
+      await db.query("create table if not exists invoices(id text primary key, ws text not null, data jsonb not null)");
+      await db.query("insert into workspaces(ws) select distinct ws from invoices on conflict do nothing");
+    })().catch((err) => {
+      schemaReady = null;
+      throw err;
+    });
+  }
+  return schemaReady;
+}
 
 const id = (n) => randomBytes(n).toString("hex");
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -201,7 +208,14 @@ const base = (req) => `${req.protocol}://${req.get("host")}`;
 const keyOf = (req) => /(?:^|; )ws=([a-f0-9]{32})/.exec(req.headers.cookie || "")?.[1];
 const setKey = (req, res, k) =>
   res.cookie("ws", k, { httpOnly: true, sameSite: "lax", secure: req.secure, maxAge: 30 * 864e5 });
-const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
+const wrap = (fn) => async (req, res, next) => {
+  try {
+    await initDb();
+    await fn(req, res);
+  } catch (err) {
+    next(err);
+  }
+};
 const gone = (res) =>
   res.status(404).send(page("Not found", `<section class="hero"><h1>Page not found</h1><p class="muted">Check the link, or ask the sender to publish this invoice.</p></section>`));
 
@@ -595,5 +609,9 @@ app.use((err, _req, res, _next) => {
   res.status(500).send("Something went wrong. Try again.");
 });
 
-const port = Number(process.env.PORT) || 3000;
-app.listen(port, () => console.log(`ChaseFlow listening on :${port}`));
+export default app;
+
+if (!process.env.VERCEL) {
+  const port = Number(process.env.PORT) || 3000;
+  app.listen(port, () => console.log(`ChaseFlow listening on :${port}`));
+}
